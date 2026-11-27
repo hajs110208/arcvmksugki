@@ -13,6 +13,7 @@ permissions:
 env:
   DEBIAN_FRONTEND: noninteractive
   REPO_SYNC_JOBS: 4
+  KERNELSU_VERSION: v3.3.1
 
 jobs:
   source:
@@ -68,7 +69,7 @@ jobs:
           sudo chmod 0755 /usr/local/bin/repo
           repo --version
 
-      - name: Prepare kernel source
+      - name: Prepare ARCVM kernel source
         shell: bash
         run: |
           set -euxo pipefail
@@ -96,34 +97,45 @@ jobs:
               --no-tags \
               -j"${REPO_SYNC_JOBS}"
 
-      - name: Patch kernel with KernelSU
-        working-directory: ${{ github.workspace }}/kernel/common
+      - name: Apply KernelSU v3.3.1 and ARCVM configuration
+        working-directory: ${{ github.workspace }}/kernel
         shell: bash
         run: |
           set -euxo pipefail
 
-          curl -LSs "https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU-Ultra/main/kernel/setup.sh" | bash -s main
-          sed -i 's/check_defconfig//' build.config.gki
+          test -f common/arch/x86/configs/x86_64_arcvm_defconfig
+          test -f common/build.config.gki
 
+          curl --fail --silent --show-error --location \
+            "https://raw.githubusercontent.com/tiann/KernelSU/${KERNELSU_VERSION}/kernel/setup.sh" \
+            | bash -s "${KERNELSU_VERSION}"
+
+          sed -i 's/check_defconfig//' common/build.config.gki
           sed -i \
             's/DEFCONFIG=gki_defconfig/DEFCONFIG=x86_64_arcvm_defconfig/' \
-            build.config.gki
+            common/build.config.gki
 
           cp \
-            arch/x86/configs/x86_64_arcvm_defconfig \
-            arch/x86/configs/x86_64_defconfig
+            common/arch/x86/configs/x86_64_arcvm_defconfig \
+            common/arch/x86/configs/x86_64_defconfig
 
-          # Fail early if this SukiSU-Ultra version has no such Kconfig symbol
-          grep -rq 'KSU_X86_PATCH_SYSCALL_DISPATCHER' drivers/kernelsu/ \
-            || { echo "KSU_X86_PATCH_SYSCALL_DISPATCHER not found in drivers/kernelsu"; exit 1; }
+          grep -q 'config KSU_X86_PATCH_SYSCALL_DISPATCHER' \
+            common/drivers/kernelsu/Kconfig
 
-          # The build uses x86_64_arcvm_defconfig (see build.config.gki),
-          # so the option must be set there (and in the copy as well).
-          for f in arch/x86/configs/x86_64_arcvm_defconfig arch/x86/configs/x86_64_defconfig; do
-            if ! grep -q '^CONFIG_KSU_X86_PATCH_SYSCALL_DISPATCHER=y' "$f"; then
-              echo "CONFIG_KSU_X86_PATCH_SYSCALL_DISPATCHER=y" >> "$f"
-            fi
+          for config in \
+            common/arch/x86/configs/x86_64_arcvm_defconfig \
+            common/arch/x86/configs/x86_64_defconfig; do
+            sed -i '/^CONFIG_KSU_X86_PATCH_SYSCALL_DISPATCHER=/d' "${config}"
+            printf '\nCONFIG_KSU=y\nCONFIG_KSU_X86_PATCH_SYSCALL_DISPATCHER=y\n' >> "${config}"
           done
+
+          grep -q '^CONFIG_KSU_X86_PATCH_SYSCALL_DISPATCHER=y$' \
+            common/arch/x86/configs/x86_64_arcvm_defconfig
+          grep -q '^CONFIG_KSU_X86_PATCH_SYSCALL_DISPATCHER=y$' \
+            common/arch/x86/configs/x86_64_defconfig
+
+          git -C common describe --always --dirty
+          make -s -C common kernelversion
 
       - name: Push kernel source to main
         shell: bash
@@ -142,7 +154,7 @@ jobs:
             exit 0
           fi
 
-          git commit -m "Add patched kernel source"
+          git commit -m "Add KernelSU v3.3.1 ARCVM kernel source"
 
           git fetch origin main
           git rebase origin/main
