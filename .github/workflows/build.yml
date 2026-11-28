@@ -2,15 +2,22 @@ name: build gki
 
 on:
   workflow_dispatch:
-  push:
+  workflow_run:
+    workflows:
+      - source
+    types:
+      - completed
 
 jobs:
   build:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-22.04
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: main
 
       - name: Setup needed packages
         run: |
@@ -38,7 +45,7 @@ jobs:
 
           if [ ! -f "common/build.config.gki" ]; then
             echo "No local kernel build config found in the repository."
-            echo "This workflow assumes the kernel source tree is already present in the repository."
+            echo "The source workflow must finish and push the kernel directory first."
             exit 1
           fi
 
@@ -52,4 +59,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: gki-android12-5.10-x86_64_arcvm
-          path: ${{ github.workspace }}/kernel/out/android12-5.10/dist/bzImage
+          path: \${{ github.workspace }}/kernel/out/android12-5.10/dist/bzImage
