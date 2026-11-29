@@ -20,9 +20,11 @@ jobs:
           ref: main
 
       - name: Setup needed packages
+        shell: bash
         run: |
-          sudo apt update
-          sudo apt install -y --no-install-recommends \
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
             bc \
             bison \
             build-essential \
@@ -39,6 +41,7 @@ jobs:
             binutils
 
       - name: Build
+        shell: bash
         run: |
           set -euxo pipefail
           cd "$GITHUB_WORKSPACE/kernel"
@@ -55,8 +58,35 @@ jobs:
           BUILD_CONFIG=common/build.config.gki.x86_64 \
           build/build.sh
 
+      - name: Collect x86 bzImage
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cd "$GITHUB_WORKSPACE/kernel"
+
+          IMAGE="$(find out/android12-5.10 -type f \
+            -path '*/arch/x86/boot/bzImage' -print -quit)"
+
+          if [ -z "$IMAGE" ]; then
+            echo "ERROR: x86 bzImage was not generated."
+            echo "Available kernel image candidates:"
+            find out/android12-5.10 -type f \
+              \( -name 'bzImage' -o -name 'Image' -o -name 'vmlinux' \) \
+              -print || true
+            exit 1
+          fi
+
+          mkdir -p out/android12-5.10/dist
+          install -m 0644 "$IMAGE" out/android12-5.10/dist/bzImage
+          test -s out/android12-5.10/dist/bzImage
+
+          echo "Collected kernel image: $IMAGE"
+          ls -lh out/android12-5.10/dist/bzImage
+          file out/android12-5.10/dist/bzImage
+
       - name: Upload Build Artifact
         uses: actions/upload-artifact@v4
         with:
           name: gki-android12-5.10-x86_64_arcvm
-          path: \${{ github.workspace }}/kernel/out/android12-5.10/dist/bzImage
+          path: kernel/out/android12-5.10/dist/bzImage
+          if-no-files-found: error
